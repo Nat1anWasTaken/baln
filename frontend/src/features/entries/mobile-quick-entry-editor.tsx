@@ -2,9 +2,7 @@ import { ChevronDown, Wallet } from "lucide-react";
 import { m } from "motion/react";
 import { useCallback, useState } from "react";
 import { Controller, useWatch } from "react-hook-form";
-import { useLocation } from "react-router-dom";
 
-import { AppLink } from "@/components/navigation-transition";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -12,18 +10,15 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { DatePicker } from "@/components/ui/date-picker";
-import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { DialogBody } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NumericKeypadDisplay } from "@/components/ui/number-field";
-import { NumericKeypad } from "@/components/ui/numeric-keypad";
 import { ResponsivePicker } from "@/components/ui/responsive-picker";
 import { SwitchField } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { AccountPills } from "@/features/entries/account-pills";
 import {
-  entryEditorPageFooterClassName,
   EntryEditorRootError,
   useEditorValuesSync,
 } from "@/features/entries/entry-editor";
@@ -39,6 +34,8 @@ import {
 import {
   focusFirstInvalidField,
   MissingAccounts,
+  QuickEntryAmountInput,
+  QuickEntryFooter,
   quickEntryFundingLabels,
   quickEntryKinds,
   type QuickEntryEditorProps,
@@ -50,11 +47,6 @@ import {
   useQuickEntryMemory,
 } from "@/hooks/use-quick-entry-memory";
 import { motionSpring } from "@/lib/motion";
-import {
-  applyKeypadKey,
-  keypadDigits,
-  keypadValue,
-} from "@/lib/numeric-keypad";
 import type { Account } from "@/lib/schemas";
 import { cn } from "@/lib/utils";
 
@@ -90,21 +82,24 @@ function defaultFundingKey(
 }
 
 /**
- * A phone-first quick entry: a large amount typed on an on-screen keypad,
- * recently used categories in one swipeable row, and the last used account
- * already chosen, so a typical expense takes a few taps and no typing.
+ * A phone-first quick entry. The amount is focused on open and typed on the
+ * system numeric keyboard; recently used categories sit right below it in one
+ * swipeable row that can be tapped without closing the keyboard; the last
+ * used account is already chosen. Enter moves from the amount to the
+ * description and Enter there creates the entry, so a typical expense is
+ * amount ⏎, a category tap, ⏎.
  */
 export function MobileQuickEntryEditor({
   accounts,
   draft,
   presentation = "page",
+  onCancel,
   onDirtyChange,
   onNavigate,
   onPendingChange,
   onSaved,
   onValuesChange,
 }: QuickEntryEditorProps) {
-  const { search } = useLocation();
   const { memory, remember } = useQuickEntryMemory();
 
   const fundingAccounts = accounts.filter(
@@ -165,13 +160,6 @@ export function MobileQuickEntryEditor({
     memory[kind].recentCategoryKeys,
   );
 
-  // The keypad writes the amount, so the field is registered only for its
-  // validation rule and read back for display.
-  form.register("amount", {
-    validate: (value) =>
-      (Number.isSafeInteger(value) && value > 0) || "請輸入大於零的整數金額。",
-  });
-  const amountValue = useWatch({ control: form.control, name: "amount" });
   // The account is picked in a sheet rather than a form control.
   form.register("fundingKey", { required: "請選擇帳戶。" });
 
@@ -210,8 +198,6 @@ export function MobileQuickEntryEditor({
   }
 
   const EditorBody = presentation === "sheet" ? DialogBody : "div";
-  const EditorFooter = presentation === "sheet" ? DialogFooter : "div";
-  const amountDigits = keypadDigits(amountValue);
 
   return (
     <form
@@ -278,41 +264,17 @@ export function MobileQuickEntryEditor({
           </FieldError>
         ) : null}
 
-        <Field
-          data-invalid={Boolean(errors.amount?.message)}
-          className="justify-items-center gap-1"
-        >
-          <NumericKeypadDisplay
-            id="quick-entry-amount"
-            tabIndex={-1}
-            label="金額"
-            digits={amountDigits}
-            prefix="TWD"
-            className={cn(
-              "w-full",
-              errors.amount?.message && "text-destructive",
-            )}
+        <Field data-invalid={Boolean(errors.amount?.message)} className="gap-1">
+          <FieldLabel htmlFor="quick-entry-amount" className="sr-only">
+            金額
+          </FieldLabel>
+          <QuickEntryAmountInput
+            form={form}
+            className="h-16 [appearance:textfield] rounded-4xl text-center font-heading text-4xl font-semibold tracking-tight tabular-nums md:text-4xl [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
           <FieldError className="text-center">
             {errors.amount?.message}
           </FieldError>
-        </Field>
-
-        <Field data-invalid={Boolean(errors.description?.message)}>
-          <FieldLabel htmlFor="quick-entry-description" className="sr-only">
-            交易說明
-          </FieldLabel>
-          <Input
-            id="quick-entry-description"
-            enterKeyHint="done"
-            autoComplete="off"
-            placeholder={
-              categoryName
-                ? `說明（留空則為「${categoryName}」）`
-                : "說明（選填）"
-            }
-            {...form.register("description")}
-          />
         </Field>
 
         <Field
@@ -346,6 +308,7 @@ export function MobileQuickEntryEditor({
                         "-mx-4 w-[calc(100%+2rem)] scroll-px-4 px-4",
                     )}
                     itemClassName="shrink-0 snap-start"
+                    keepInputFocus
                   />
                 </div>
               )}
@@ -358,6 +321,23 @@ export function MobileQuickEntryEditor({
             />
           )}
           <FieldError>{errors.categoryKey?.message}</FieldError>
+        </Field>
+
+        <Field data-invalid={Boolean(errors.description?.message)}>
+          <FieldLabel htmlFor="quick-entry-description" className="sr-only">
+            交易說明
+          </FieldLabel>
+          <Input
+            id="quick-entry-description"
+            enterKeyHint="done"
+            autoComplete="off"
+            placeholder={
+              categoryName
+                ? `說明（留空則為「${categoryName}」）`
+                : "說明（選填）"
+            }
+            {...form.register("description")}
+          />
         </Field>
 
         <Field data-invalid={Boolean(errors.fundingKey?.message)}>
@@ -460,49 +440,11 @@ export function MobileQuickEntryEditor({
         <EntryEditorRootError message={errors.root?.message} />
       </EditorBody>
 
-      <EditorFooter
-        className={cn(
-          "pt-2",
-          presentation === "page" &&
-            cn(entryEditorPageFooterClassName, "grid justify-stretch"),
-        )}
-      >
-        {presentation === "page" ? (
-          <Button
-            asChild
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="justify-self-end"
-          >
-            <AppLink
-              to={{ pathname: "/entries", search }}
-              transitionIntent="back"
-            >
-              取消
-            </AppLink>
-          </Button>
-        ) : null}
-        <NumericKeypad
-          aria-label="金額鍵盤"
-          disabled={submission.isPending}
-          onKey={(key) => {
-            const next = keypadValue(applyKeypadKey(amountDigits, key));
-            form.setValue("amount", next, { shouldDirty: true });
-            if (errors.amount && next > 0) form.clearErrors("amount");
-          }}
-          action={
-            <Button
-              type="submit"
-              loading={submission.isPending}
-              aria-label="建立交易"
-              className="h-full rounded-3xl text-base"
-            >
-              建立
-            </Button>
-          }
-        />
-      </EditorFooter>
+      <QuickEntryFooter
+        presentation={presentation}
+        pending={submission.isPending}
+        onCancel={onCancel}
+      />
 
       <DuplicateEntryDialog
         {...submission.duplicateDialogProps}

@@ -235,7 +235,6 @@ export function BudgetDialog({
                       <FieldLabel htmlFor="budget-amount">每期額度</FieldLabel>
                       <NumberField
                         id="budget-amount"
-                        title="每期額度"
                         aria-invalid={
                           submitted &&
                           (!Number.isSafeInteger(values.amount_minor) ||
@@ -306,7 +305,6 @@ export function BudgetDialog({
                       </FieldLabel>
                       <NumberField
                         id="budget-period-count"
-                        title="週期長度"
                         aria-invalid={
                           submitted &&
                           (!Number.isSafeInteger(values.period_count) ||

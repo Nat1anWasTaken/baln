@@ -9,6 +9,7 @@ export function AccountPills({
   id,
   className,
   itemClassName,
+  keepInputFocus = false,
   onValueChange,
 }: {
   accounts: Account[];
@@ -17,6 +18,11 @@ export function AccountPills({
   id?: string;
   className?: string;
   itemClassName?: string;
+  /**
+   * Picks a pill without taking focus, so a text field being typed in keeps
+   * the system keyboard open. Keyboard users still reach the pills by Tab.
+   */
+  keepInputFocus?: boolean;
   onValueChange: (value: string) => void;
 }) {
   return (
@@ -37,6 +43,9 @@ export function AccountPills({
           value={account.key}
           title={account.key}
           className={cn("max-w-full overflow-hidden", itemClassName)}
+          onMouseDown={
+            keepInputFocus ? (event) => event.preventDefault() : undefined
+          }
         >
           <span className="truncate">{account.name}</span>
         </ToggleGroupItem>

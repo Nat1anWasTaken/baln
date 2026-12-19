@@ -1,12 +1,23 @@
-import { type FieldErrors, useForm, useWatch } from "react-hook-form";
-import { useEffect, useRef } from "react";
-import type { To } from "react-router-dom";
+import {
+  Controller,
+  type FieldErrors,
+  type UseFormReturn,
+  useForm,
+  useWatch,
+} from "react-hook-form";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type To, useLocation } from "react-router-dom";
 
 import { AppLink } from "@/components/navigation-transition";
 import { Button } from "@/components/ui/button";
+import { DialogFooter } from "@/components/ui/dialog";
 import { FieldDescription } from "@/components/ui/field";
+import { NumberField } from "@/components/ui/number-field";
 import { signedPosting } from "@/features/entries/entry-draft";
-import type { EntryEditorPresentation } from "@/features/entries/entry-editor";
+import {
+  entryEditorPageFooterClassName,
+  type EntryEditorPresentation,
+} from "@/features/entries/entry-editor";
 import { useEntrySubmission } from "@/features/entries/entry-submission";
 import {
   quickEntryCategoryTypes,
@@ -18,6 +29,7 @@ import {
 } from "@/features/entries/quick-entry";
 import { accountTypeLabels } from "@/lib/account";
 import type { Account, AccountType, EntryResponse } from "@/lib/schemas";
+import { cn } from "@/lib/utils";
 
 export const quickEntryKinds: QuickEntryKind[] = ["expense", "income"];
 
@@ -35,13 +47,130 @@ export function focusFirstInvalidField(
   if (!invalid) return;
   const element = document.getElementById(invalid[1]);
   const target =
-    element instanceof HTMLInputElement ||
-    element instanceof HTMLButtonElement ||
-    element instanceof HTMLOutputElement
+    element instanceof HTMLInputElement || element instanceof HTMLButtonElement
       ? element
       : element?.querySelector<HTMLElement>("button");
   target?.focus();
   target?.scrollIntoView?.({ block: "nearest" });
+}
+
+const amountMessage = "請輸入大於零的整數金額。";
+
+function isValidAmount(amount: number) {
+  return Number.isSafeInteger(amount) && amount > 0;
+}
+
+/**
+ * Whether a key press is a plain Enter. An Enter that confirms an IME
+ * composition, such as picking a Zhuyin candidate, must not move on.
+ */
+function isPlainEnter(event: KeyboardEvent) {
+  return (
+    event.key === "Enter" &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229 &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey
+  );
+}
+
+/**
+ * The amount, typed on the system numeric keyboard. Enter moves on to the
+ * description instead of submitting, and Enter there creates the entry, so a
+ * typical entry is typed as amount ⏎ description ⏎.
+ */
+export function QuickEntryAmountInput({
+  form,
+  className,
+}: {
+  form: UseFormReturn<QuickEntryValues>;
+  className?: string;
+}) {
+  return (
+    <Controller
+      control={form.control}
+      name="amount"
+      rules={{
+        validate: (amount) => isValidAmount(amount) || amountMessage,
+      }}
+      render={({ field, fieldState }) => (
+        <NumberField
+          ref={field.ref}
+          id="quick-entry-amount"
+          name={field.name}
+          enterKeyHint="next"
+          aria-invalid={fieldState.invalid}
+          className={className}
+          value={field.value}
+          onBlur={field.onBlur}
+          onValueChange={(amount) => {
+            field.onChange(amount);
+            // An error raised by Enter before any submit is not revalidated
+            // by the form, so a valid amount clears it here.
+            if (fieldState.error && isValidAmount(amount)) {
+              form.clearErrors("amount");
+            }
+          }}
+          onKeyDown={(event) => {
+            if (!isPlainEnter(event)) return;
+            event.preventDefault();
+            if (!isValidAmount(form.getValues("amount"))) {
+              form.setError("amount", { message: amountMessage });
+              return;
+            }
+            form.setFocus("description");
+          }}
+        />
+      )}
+    />
+  );
+}
+
+/** Cancel and create, placed like the full editor's footer. */
+export function QuickEntryFooter({
+  presentation,
+  pending,
+  onCancel,
+}: {
+  presentation: EntryEditorPresentation;
+  pending: boolean;
+  onCancel?: () => void;
+}) {
+  const { search } = useLocation();
+  const Footer = presentation === "sheet" ? DialogFooter : "div";
+
+  return (
+    <Footer
+      className={cn(
+        presentation === "page" ? entryEditorPageFooterClassName : undefined,
+      )}
+    >
+      {presentation === "page" ? (
+        <Button asChild type="button" variant="outline">
+          <AppLink
+            to={{ pathname: "/entries", search }}
+            transitionIntent="back"
+          >
+            取消
+          </AppLink>
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          取消
+        </Button>
+      )}
+      <Button type="submit" loading={pending}>
+        建立交易
+      </Button>
+    </Footer>
+  );
 }
 
 export const quickEntryFundingLabels: Record<QuickEntryKind, string> = {
@@ -156,6 +285,16 @@ export function useQuickEntryForm({
   useEffect(() => {
     onDirtyChange?.(form.formState.isDirty);
   }, [form.formState.isDirty, onDirtyChange]);
+
+  // A new entry starts in the amount so typing can begin at once; a draft
+  // carried over with an amount is left as it was.
+  const [focusAmount] = useState(() => !defaults.amount);
+  useEffect(() => {
+    if (!focusAmount) return;
+    document
+      .getElementById("quick-entry-amount")
+      ?.focus({ preventScroll: true });
+  }, [focusAmount]);
 
   function submit(values: QuickEntryValues) {
     form.clearErrors("root");
