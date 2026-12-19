@@ -679,31 +679,6 @@ async function openFullEntryEditor(page: Page) {
   await expect(page.locator('[data-entry-create-mode="quick"]')).toHaveCount(0);
 }
 
-async function tapKeypad(keypad: Locator, digits: string) {
-  for (const digit of digits) {
-    await keypad.getByRole("button", { name: digit, exact: true }).click();
-  }
-}
-
-/** Enters a whole number through a phone keypad sheet and confirms it. */
-async function enterKeypadNumber(
-  page: Page,
-  field: Locator,
-  title: string,
-  digits: string,
-) {
-  await field.click();
-  const keypadSheet = page.getByRole("dialog", { name: title });
-  await expect(keypadSheet).toBeVisible();
-  const backspace = keypadSheet.getByRole("button", {
-    name: "刪除一位，長按清除",
-  });
-  for (let index = 0; index < 15; index += 1) await backspace.click();
-  await tapKeypad(keypadSheet, digits);
-  await keypadSheet.getByRole("button", { name: "完成" }).click();
-  await expect(keypadSheet).not.toBeVisible();
-}
-
 async function fillBalancedPostings(page: Page, amount: string) {
   for (const [index, accountName] of ["餐飲", "現金"].entries()) {
     await page
@@ -714,12 +689,7 @@ async function fillBalancedPostings(page: Page, amount: string) {
     });
     await postingSheet.getByRole("combobox", { name: "帳戶" }).click();
     await page.getByRole("option", { name: accountName }).click();
-    await enterKeypadNumber(
-      page,
-      postingSheet.getByLabel("金額", { exact: true }),
-      "分錄金額",
-      amount,
-    );
+    await postingSheet.getByLabel("金額", { exact: true }).fill(amount);
     await postingSheet.getByRole("button", { name: "完成" }).click();
     await expect(postingSheet).not.toBeVisible();
   }
@@ -1699,7 +1669,7 @@ test("keeps the phone quick entry within the screen with many categories", async
   for (const control of [
     sheet.getByLabel("交易日期"),
     sheet.getByRole("button", { name: /^付款帳戶：/ }),
-    sheet.getByRole("status", { name: "金額" }),
+    sheet.getByLabel("金額", { exact: true }),
   ]) {
     const bounds = await settledBoundingBox(control);
     expect(bounds).not.toBeNull();
@@ -1740,9 +1710,17 @@ test("records a quick expense and carries the draft between modes", async ({
   await expect(
     sheet.getByRole("button", { name: "付款帳戶：現金" }),
   ).toBeVisible();
-  await tapKeypad(sheet.getByRole("group", { name: "金額鍵盤" }), "120");
+  // The amount is focused on open; Enter moves on to the description, and a
+  // category tap leaves it focused so the system keyboard stays up.
+  const amount = sheet.getByLabel("金額", { exact: true });
+  const description = sheet.getByLabel("交易說明");
+  await expect(amount).toBeFocused();
+  await page.keyboard.type("120");
+  await page.keyboard.press("Enter");
+  await expect(description).toBeFocused();
   await sheet.getByRole("radio", { name: "餐飲" }).click();
-  await sheet.getByLabel("交易說明").fill("午餐便當");
+  await expect(description).toBeFocused();
+  await page.keyboard.type("午餐便當");
 
   await openFullEntryEditor(page);
   await expect(sheet).toHaveAttribute("data-size", "near-full");
@@ -1761,7 +1739,7 @@ test("records a quick expense and carries the draft between modes", async ({
   await sheet.getByRole("tab", { name: "簡易" }).click();
   await expect(sheet.locator('[data-entry-create-mode="full"]')).toHaveCount(0);
   await expect(sheet).toHaveAttribute("data-size", "near-full");
-  await expect(sheet.getByRole("status", { name: "金額" })).toHaveText(/120$/);
+  await expect(amount).toHaveValue("120");
   await expect(sheet.getByRole("radio", { name: "餐飲" })).toHaveAttribute(
     "aria-checked",
     "true",
@@ -1777,7 +1755,7 @@ test("records a quick expense and carries the draft between modes", async ({
   await expect(discardDialog).toBeVisible();
   await discardDialog.getByRole("button", { name: "繼續編輯" }).click();
 
-  await sheet.getByRole("button", { name: "建立交易" }).click();
+  await description.press("Enter");
   await page
     .getByRole("alertdialog", { name: "可能重複的交易" })
     .getByRole("button", { name: "仍要建立" })
@@ -1808,7 +1786,7 @@ test("confirms before leaving a quick draft for account management", async ({
   await page.getByLabel("新增交易").click();
 
   const sheet = page.getByRole("dialog", { name: "新增交易" });
-  await tapKeypad(sheet.getByRole("group", { name: "金額鍵盤" }), "120");
+  await sheet.getByLabel("金額", { exact: true }).fill("120");
   await sheet.getByRole("button", { name: "前往帳戶管理" }).click();
 
   const discardDialog = page.getByRole("alertdialog", {
@@ -1816,7 +1794,7 @@ test("confirms before leaving a quick draft for account management", async ({
   });
   await expect(discardDialog).toBeVisible();
   await discardDialog.getByRole("button", { name: "繼續編輯" }).click();
-  await expect(sheet.getByRole("status", { name: "金額" })).toHaveText(/120$/);
+  await expect(sheet.getByLabel("金額", { exact: true })).toHaveValue("120");
   await expect(page).toHaveURL(/\/entries\/new$/);
 
   await sheet.getByRole("button", { name: "前往帳戶管理" }).click();
@@ -1920,7 +1898,8 @@ test("opens create as a route-backed mobile sheet and protects dirty drafts", as
 
   const sheet = page.getByRole("dialog", { name: "新增交易" });
   await expect(sheet).toBeVisible();
-  await expect(sheet).toBeFocused();
+  // A new quick entry starts in the amount, ready for the system keyboard.
+  await expect(sheet.getByLabel("金額", { exact: true })).toBeFocused();
   await expect(sheet).toHaveAttribute("data-size", "near-full");
   await openFullEntryEditor(page);
   await expect(sheet.locator('form [data-slot="card"]')).toHaveCount(0);
@@ -2266,7 +2245,7 @@ test("edits through the same route-backed mobile transaction sheet", async ({
     name: "編輯第 1 筆分錄",
   });
   await expect(postingSheet).toHaveAttribute("data-presentation", "sheet");
-  await expect(postingSheet.getByLabel("金額")).toHaveText("120");
+  await expect(postingSheet.getByLabel("金額")).toHaveValue("120");
   await postingSheet.getByRole("button", { name: "取消" }).click();
   await expect(postingSheet).not.toBeVisible();
 
@@ -2451,12 +2430,7 @@ test("manages budgets with the shared mobile sheet and touch navigation", async 
     await expect(page.getByText("請至少選擇一個帳戶。")).toBeVisible();
     await expect(page.getByLabel("預算名稱")).toBeFocused();
     await page.getByLabel("預算名稱").fill("旅行基金");
-    await enterKeypadNumber(
-      page,
-      page.getByLabel("每期額度"),
-      "每期額度",
-      "5000",
-    );
+    await page.getByLabel("每期額度").fill("5000");
     await page.getByRole("checkbox", { name: /現金/ }).check();
     await page.getByRole("button", { name: "儲存預算" }).click();
     await expect(sheet).not.toBeVisible();
@@ -2469,12 +2443,7 @@ test("manages budgets with the shared mobile sheet and touch navigation", async 
     await page.getByRole("button", { name: "編輯 旅行基金" }).click();
     const editSheet = page.getByRole("dialog", { name: "編輯預算" });
     await expect(editSheet).toBeFocused();
-    await enterKeypadNumber(
-      page,
-      page.getByLabel("每期額度"),
-      "每期額度",
-      "6000",
-    );
+    await page.getByLabel("每期額度").fill("6000");
     await page.getByRole("button", { name: "儲存預算" }).click();
     await expect(
       page.getByRole("alertdialog", { name: "如何處理累計餘額？" }),
@@ -2772,8 +2741,9 @@ test("provides touch-sized controls and feedback on coarse pointers", async ({
     await expectContainedTab(createSheet.getByRole("tab", { name: "完整" }));
     await expectTouchTarget(createSheet.getByRole("radio", { name: "支出" }));
     await expectTouchTarget(createSheet.getByRole("radio", { name: "餐飲" }));
+    await expectTouchTarget(createSheet.getByLabel("金額", { exact: true }));
     await expectTouchTarget(
-      createSheet.getByRole("button", { name: "1", exact: true }),
+      createSheet.getByRole("button", { name: "建立交易" }),
     );
     await expectTouchTarget(
       createSheet.getByRole("button", { name: "付款帳戶：現金" }),

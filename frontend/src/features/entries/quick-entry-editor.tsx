@@ -1,11 +1,8 @@
 import { Controller } from "react-hook-form";
 import { useState } from "react";
-import { useLocation } from "react-router-dom";
 
-import { AppLink } from "@/components/navigation-transition";
-import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
-import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { DialogBody } from "@/components/ui/dialog";
 import {
   Field,
   FieldError,
@@ -21,7 +18,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { AccountPills } from "@/features/entries/account-pills";
 import {
-  entryEditorPageFooterClassName,
   EntryEditorRootError,
   useEditorValuesSync,
 } from "@/features/entries/entry-editor";
@@ -36,6 +32,8 @@ import {
   focusFirstInvalidField,
   MissingAccounts,
   quickEntryFundingLabels,
+  QuickEntryAmountInput,
+  QuickEntryFooter,
   quickEntryKinds,
   type QuickEntryEditorProps,
   type QuickEntryFieldOrder,
@@ -73,7 +71,6 @@ function DesktopQuickEntryEditor({
   onSaved,
   onValuesChange,
 }: QuickEntryEditorProps) {
-  const { search } = useLocation();
   const [defaults] = useState(() => draft ?? blankQuickEntryValues());
   const {
     form,
@@ -94,7 +91,6 @@ function DesktopQuickEntryEditor({
 
   const errors = form.formState.errors;
   const EditorBody = presentation === "sheet" ? DialogBody : "div";
-  const EditorFooter = presentation === "sheet" ? DialogFooter : "div";
 
   return (
     <form
@@ -149,37 +145,7 @@ function DesktopQuickEntryEditor({
             <div className="grid gap-4 sm:grid-cols-[12rem_1fr]">
               <Field data-invalid={Boolean(errors.amount?.message)}>
                 <FieldLabel htmlFor="quick-entry-amount">金額</FieldLabel>
-                <Controller
-                  control={form.control}
-                  name="amount"
-                  rules={{
-                    validate: (amount) =>
-                      (Number.isSafeInteger(amount) && amount > 0) ||
-                      "請輸入大於零的整數金額。",
-                  }}
-                  render={({ field, fieldState }) => (
-                    <Input
-                      ref={field.ref}
-                      id="quick-entry-amount"
-                      name={field.name}
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      placeholder="0"
-                      aria-invalid={fieldState.invalid}
-                      value={field.value || ""}
-                      onBlur={field.onBlur}
-                      onChange={(event) =>
-                        field.onChange(
-                          event.target.value === ""
-                            ? 0
-                            : event.target.valueAsNumber,
-                        )
-                      }
-                    />
-                  )}
-                />
+                <QuickEntryAmountInput form={form} />
                 <FieldError>{errors.amount?.message}</FieldError>
               </Field>
               <Field data-invalid={Boolean(errors.description?.message)}>
@@ -188,6 +154,8 @@ function DesktopQuickEntryEditor({
                 </FieldLabel>
                 <Input
                   id="quick-entry-description"
+                  enterKeyHint="done"
+                  autoComplete="off"
                   placeholder="例如：麥當勞早餐"
                   aria-invalid={Boolean(errors.description?.message)}
                   {...form.register("description", {
@@ -306,34 +274,11 @@ function DesktopQuickEntryEditor({
         </FieldGroup>
       </EditorBody>
 
-      <EditorFooter
-        className={cn(
-          presentation === "page" ? entryEditorPageFooterClassName : undefined,
-        )}
-      >
-        {presentation === "page" ? (
-          <Button asChild type="button" variant="outline">
-            <AppLink
-              to={{ pathname: "/entries", search }}
-              transitionIntent="back"
-            >
-              取消
-            </AppLink>
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submission.isPending}
-            onClick={onCancel}
-          >
-            取消
-          </Button>
-        )}
-        <Button type="submit" loading={submission.isPending}>
-          建立交易
-        </Button>
-      </EditorFooter>
+      <QuickEntryFooter
+        presentation={presentation}
+        pending={submission.isPending}
+        onCancel={onCancel}
+      />
 
       <DuplicateEntryDialog
         {...submission.duplicateDialogProps}

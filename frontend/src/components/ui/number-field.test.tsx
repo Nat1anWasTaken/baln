@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,12 +24,7 @@ function Harness({ initial = 0 }: { initial?: number }) {
   return (
     <>
       <label htmlFor="limit">每期額度</label>
-      <NumberField
-        id="limit"
-        title="每期額度"
-        value={value}
-        onValueChange={setValue}
-      />
+      <NumberField id="limit" value={value} onValueChange={setValue} />
       <output aria-label="saved">{value}</output>
     </>
   );
@@ -50,44 +45,16 @@ describe("NumberField", () => {
     expect(screen.getByLabelText("saved")).toHaveTextContent("0");
   });
 
-  it("uses an on-screen keypad on phones and commits only on done", async () => {
+  it("keeps the native numeric input on phones too", async () => {
     setViewport(true);
     const user = userEvent.setup();
     render(<Harness initial={1200} />);
 
-    expect(screen.queryByRole("spinbutton")).toBeNull();
-    const trigger = screen.getByRole("button", { name: "每期額度" });
-    expect(trigger).toHaveTextContent("1,200");
-
-    await user.click(trigger);
-    let sheet = await screen.findByRole("dialog", { name: "每期額度" });
-    expect(within(sheet).queryByRole("textbox")).toBeNull();
-    await user.click(within(sheet).getByRole("button", { name: "5" }));
-    await user.click(
-      within(sheet).getByRole("button", { name: "關閉每期額度" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "每期額度" })).toBeNull(),
-    );
-    expect(screen.getByLabelText("saved")).toHaveTextContent("1200");
-
-    await user.click(trigger);
-    sheet = await screen.findByRole("dialog", { name: "每期額度" });
-    const backspace = within(sheet).getByRole("button", {
-      name: "刪除一位，長按清除",
-    });
-    await user.click(backspace);
-    await user.click(backspace);
-    await user.click(backspace);
-    await user.click(within(sheet).getByRole("button", { name: "5" }));
-    await user.click(within(sheet).getByRole("button", { name: "00" }));
-    expect(
-      within(sheet).getByRole("status", { name: "每期額度輸入值" }),
-    ).toHaveTextContent("1,500");
-    await user.click(within(sheet).getByRole("button", { name: "完成" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "每期額度" })).toBeNull(),
-    );
+    const input = screen.getByRole("spinbutton", { name: "每期額度" });
+    expect(input).toHaveValue(1200);
+    expect(input).toHaveAttribute("inputmode", "numeric");
+    await user.clear(input);
+    await user.type(input, "1500");
     expect(screen.getByLabelText("saved")).toHaveTextContent("1500");
   });
 });

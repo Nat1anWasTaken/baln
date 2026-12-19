@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { blankQuickEntryValues } from "@/features/entries/quick-entry";
 import { QuickEntryEditor } from "@/features/entries/quick-entry-editor";
 import { API_BASE_URL } from "@/lib/api-client";
 import type { Account, AccountType, CreateEntryRequest } from "@/lib/schemas";
@@ -161,6 +162,34 @@ describe("quick entry editor", () => {
     ]);
   });
 
+  it("moves from the amount to the description with Enter, then submits", async () => {
+    const user = userEvent.setup();
+    const requests = captureCreatedEntries();
+    renderQuickEditor();
+
+    const amount = screen.getByLabelText("金額");
+    await waitFor(() => expect(amount).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("請輸入大於零的整數金額。")).toBeInTheDocument();
+    expect(amount).toHaveFocus();
+
+    await user.keyboard("320{Enter}");
+    expect(screen.getByLabelText("交易說明")).toHaveFocus();
+    expect(requests).toHaveLength(0);
+
+    await user.click(screen.getByRole("radio", { name: "餐飲" }));
+    await user.click(screen.getByRole("radio", { name: "現金" }));
+    await user.type(screen.getByLabelText("交易說明"), "午餐{Enter}");
+    await screen.findByText("交易已儲存");
+    expect(requests[0]).toMatchObject({
+      description: "午餐",
+      postings: [
+        { account_key: "expense.restaurant", amount_minor: 320 },
+        { account_key: "asset.cash", amount_minor: -320 },
+      ],
+    });
+  });
+
   it("explains every missing field before submitting", async () => {
     const user = userEvent.setup();
     const requests = captureCreatedEntries();
@@ -240,47 +269,69 @@ describe("mobile quick entry editor", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  async function tapKeys(
-    user: ReturnType<typeof userEvent.setup>,
-    digits: string,
-  ) {
-    const keypad = screen.getByRole("group", { name: "金額鍵盤" });
-    for (const digit of digits) {
-      await user.click(within(keypad).getByRole("button", { name: digit }));
-    }
+  function rememberFunding(fundingKey: string) {
+    window.localStorage.setItem(
+      "baln:quick-entry-memory:user-1",
+      JSON.stringify({ expense: { recentCategoryKeys: [], fundingKey } }),
+    );
   }
 
-  it("types the amount on the keypad and saves the category as the description", async () => {
+  it("creates an entry by Enter from the focused amount without closing the keyboard", async () => {
+    rememberFunding("liability.card");
     const user = userEvent.setup();
     const requests = captureCreatedEntries();
     renderQuickEditor();
 
-    const amount = screen.getByRole("status", { name: "金額" });
-    expect(amount).toHaveTextContent("0");
-    expect(screen.queryByRole("spinbutton")).toBeNull();
-    await tapKeys(user, "1250");
-    await user.click(
-      screen.getByRole("button", { name: "刪除一位，長按清除" }),
-    );
-    await tapKeys(user, "00");
-    expect(amount).toHaveTextContent("12,500");
+    // The system numeric keyboard, not an on-screen keypad.
+    const amount = screen.getByRole("spinbutton", { name: "金額" });
+    expect(amount).toHaveAttribute("inputmode", "numeric");
+    expect(amount).toHaveAttribute("enterkeyhint", "next");
+    expect(screen.queryByRole("group", { name: "金額鍵盤" })).toBeNull();
+    await waitFor(() => expect(amount).toHaveFocus());
 
+    await user.keyboard("120{Enter}");
+    const description = screen.getByLabelText("交易說明");
+    expect(description).toHaveFocus();
+    expect(requests).toHaveLength(0);
+
+    // Picking a category keeps the field focused, so the keyboard stays up.
     await user.click(screen.getByRole("radio", { name: "餐飲" }));
-    expect(screen.getByLabelText("交易說明")).toHaveAttribute(
+    expect(screen.getByRole("radio", { name: "餐飲" })).toBeChecked();
+    expect(description).toHaveFocus();
+    expect(description).toHaveAttribute(
       "placeholder",
       "說明（留空則為「餐飲」）",
     );
+
+    await user.keyboard("{Enter}");
+    await screen.findByText("交易已儲存");
+    expect(requests[0]).toMatchObject({
+      description: "餐飲",
+      postings: [
+        { account_key: "expense.restaurant", amount_minor: 120, memo: null },
+        { account_key: "liability.card", amount_minor: -120, memo: null },
+      ],
+    });
+  });
+
+  it("picks the account in a sheet and keeps a typed description", async () => {
+    const user = userEvent.setup();
+    const requests = captureCreatedEntries();
+    renderQuickEditor();
+
+    await user.type(screen.getByLabelText("金額"), "12500");
+    await user.click(screen.getByRole("radio", { name: "餐飲" }));
     await user.click(screen.getByRole("button", { name: "付款帳戶：未選擇" }));
     const picker = await screen.findByRole("dialog", { name: "付款帳戶" });
     await user.click(within(picker).getByRole("radio", { name: "信用卡" }));
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "付款帳戶" })).toBeNull(),
     );
-    await user.click(screen.getByRole("button", { name: "建立交易" }));
+    await user.type(screen.getByLabelText("交易說明"), " 晚餐 {Enter}");
 
     await screen.findByText("交易已儲存");
     expect(requests[0]).toMatchObject({
-      description: "餐飲",
+      description: "晚餐",
       postings: [
         { account_key: "expense.restaurant", amount_minor: 12500, memo: null },
         { account_key: "liability.card", amount_minor: -12500, memo: null },
@@ -328,7 +379,7 @@ describe("mobile quick entry editor", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "支出" }));
 
-    await tapKeys(user, "90");
+    await user.type(screen.getByLabelText("金額"), "90");
     await user.click(screen.getByRole("radio", { name: "娛樂" }));
     await user.type(screen.getByLabelText("交易說明"), " 電影 ");
     await user.click(screen.getByRole("button", { name: "建立交易" }));
@@ -350,10 +401,23 @@ describe("mobile quick entry editor", () => {
     });
   });
 
-  it("explains missing fields and focuses the amount first", async () => {
+  it("stays on an empty amount, then explains missing fields on submit", async () => {
     const user = userEvent.setup();
     const requests = captureCreatedEntries();
     renderQuickEditor();
+
+    const amount = screen.getByLabelText("金額");
+    await waitFor(() => expect(amount).toHaveFocus());
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByText("請輸入大於零的整數金額。"),
+    ).toBeInTheDocument();
+    expect(amount).toHaveFocus();
+    await user.keyboard("5");
+    expect(
+      screen.queryByText("請輸入大於零的整數金額。"),
+    ).not.toBeInTheDocument();
+    await user.clear(amount);
 
     await user.click(screen.getByRole("button", { name: "建立交易" }));
     expect(
@@ -362,12 +426,17 @@ describe("mobile quick entry editor", () => {
     expect(screen.getByText("請選擇分類。")).toBeInTheDocument();
     expect(screen.getByText("請選擇帳戶。")).toBeInTheDocument();
     expect(screen.queryByText("請輸入交易說明。")).toBeNull();
-    expect(screen.getByRole("status", { name: "金額" })).toHaveFocus();
+    expect(amount).toHaveFocus();
     expect(requests).toHaveLength(0);
+  });
 
-    await tapKeys(user, "5");
-    expect(
-      screen.queryByText("請輸入大於零的整數金額。"),
-    ).not.toBeInTheDocument();
+  it("leaves focus alone for a draft that already has an amount", () => {
+    renderQuickEditor(accounts, {
+      ...blankQuickEntryValues(),
+      amount: 80,
+    });
+
+    expect(screen.getByLabelText("金額")).toHaveValue(80);
+    expect(screen.getByLabelText("金額")).not.toHaveFocus();
   });
 });

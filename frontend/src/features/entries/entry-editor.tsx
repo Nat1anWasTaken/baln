@@ -760,7 +760,6 @@ export function EntryEditor({
                 <FieldLabel htmlFor="mobile-posting-amount">金額</FieldLabel>
                 <NumberField
                   id="mobile-posting-amount"
-                  title="分錄金額"
                   aria-invalid={Boolean(postingEditorErrors.amount)}
                   value={postingEditor?.draft.amount ?? 0}
                   onValueChange={(amount) => {
